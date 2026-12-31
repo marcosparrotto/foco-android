@@ -14,13 +14,14 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 final class UsageReader {
-    record Entry(String label, long milliseconds) {}
+    record App(String packageName, String label) {}
+    record Entry(App app, long milliseconds) {}
+    record Snapshot(LocalDate day, List<Entry> entries) {}
 
     private final Context context;
     private final Clock clock;
@@ -36,7 +37,7 @@ final class UsageReader {
                 == AppOpsManager.MODE_ALLOWED;
     }
 
-    List<Entry> today() {
+    Snapshot today() {
         Instant now = clock.instant();
         LocalDate day = now.atZone(clock.getZone()).toLocalDate();
         long start = day.atStartOfDay(clock.getZone()).toInstant().toEpochMilli();
@@ -52,25 +53,25 @@ final class UsageReader {
             UsageTimeline.Event type = type(event.getEventType());
             if (type != null) timeline.accept(type, event.getTimeStamp(), event.getPackageName(), event.getClassName());
         }
-        return launchableApps(timeline.totals());
-    }
-
-    private List<Entry> launchableApps(Map<String, Long> totals) {
-        PackageManager manager = context.getPackageManager();
-        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        Set<String> seen = new HashSet<>();
+        Map<String, Long> totals = timeline.totals();
         List<Entry> entries = new ArrayList<>();
-        for (ResolveInfo app : manager.queryIntentActivities(launcher, 0)) {
-            String pkg = app.activityInfo.packageName;
-            Long duration = totals.get(pkg);
-            if (duration != null && seen.add(pkg)) {
-                String label = app.activityInfo.applicationInfo.loadLabel(manager).toString();
-                entries.add(new Entry(label, duration));
-            }
+        for (App app : launchableApps()) {
+            entries.add(new Entry(app, totals.getOrDefault(app.packageName(), 0L)));
         }
         entries.sort(Comparator.comparingLong(Entry::milliseconds).reversed()
-                .thenComparing(Entry::label, String.CASE_INSENSITIVE_ORDER));
-        return entries;
+                .thenComparing(entry -> entry.app().label(), String.CASE_INSENSITIVE_ORDER));
+        return new Snapshot(day, entries);
+    }
+
+    private List<App> launchableApps() {
+        PackageManager manager = context.getPackageManager();
+        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        Map<String, App> apps = new LinkedHashMap<>();
+        for (ResolveInfo app : manager.queryIntentActivities(launcher, 0)) {
+            String pkg = app.activityInfo.packageName;
+            apps.putIfAbsent(pkg, new App(pkg, app.activityInfo.applicationInfo.loadLabel(manager).toString()));
+        }
+        return new ArrayList<>(apps.values());
     }
 
     private static UsageTimeline.Event type(int event) {
