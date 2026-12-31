@@ -15,7 +15,7 @@ Use JDK 17, the Android 35 SDK, and Gradle 8.9. Open the project in Android Stud
 ./gradlew :app:assembleDebug
 ```
 
-The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. It supports Android 10 and later.
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. It supports Android 10 and later. Use `MAJOR.MINOR.PATCH` for `versionName` and increase `versionCode` for each distributed build so Android can install it as an update. Name distributed files `Foco-Usage-<versionName>.apk`.
 
 ## Check on a phone
 
