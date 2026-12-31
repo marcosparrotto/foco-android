@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Foco Usage</string>
+    <string name="title">Today’s app usage</string>
+    <string name="description">Foreground time since midnight, based on Android usage events.</string>
+    <string name="usage_permission">Enable Usage Access for Foco Usage in Android settings. Usage data stays on this device.</string>
+    <string name="open_settings">Open Usage Access settings</string>
+    <string name="loading">Reading usage…</string>
+    <string name="unavailable">Usage data is unavailable. Unlock the device and try again.</string>
+    <string name="empty">No usage recorded for launchable apps today.</string>
+    <string name="refresh">Refresh</string>
+    <string name="duration">%1$d h %2$02d min %3$02d s</string>
+</resources>

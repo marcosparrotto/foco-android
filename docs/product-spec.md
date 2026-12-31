@@ -28,9 +28,10 @@ A healthy day requires staying within daily allowances, respecting focus periods
 
 ## Delivery milestones
 
-1. Confirm usage accounting and enforcement on a physical Android device. Cover reaching a budget with the app open, overnight focus, screen-off time, and permission revocation.
-2. Implement daily budgets and focus schedules with tests for local midnight, weekend boundaries, and overlapping rules.
-3. Add deliberate release and apply the same confirmation rules to weakening an active block.
-4. Add the daily dashboard and validate counters across day boundaries, abandoned requests, and temporary releases.
+1. Confirm usage accounting on a physical Android device. Cover foreground use, usage earlier today, screen-off time, and permission revocation.
+2. Validate enforcement on a physical device when blocking is added. Cover reaching a budget with the app open and overnight focus.
+3. Implement daily budgets and focus schedules with tests for local midnight, weekend boundaries, and overlapping rules.
+4. Add deliberate release and apply the same confirmation rules to weakening an active block.
+5. Add the daily dashboard and validate counters across day boundaries, abandoned requests, and temporary releases.
 
 Weekly, monthly, and yearly charts follow the first release. Decide Play Store distribution after device validation.
