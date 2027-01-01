@@ -17,11 +17,12 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 final class UsageReader {
     record App(String packageName, String label) {}
     record Entry(App app, long milliseconds) {}
-    record Snapshot(LocalDate day, List<Entry> entries) {}
+    record Snapshot(LocalDate day, List<App> available, List<Entry> entries) {}
 
     private final Context context;
     private final Clock clock;
@@ -37,9 +38,11 @@ final class UsageReader {
                 == AppOpsManager.MODE_ALLOWED;
     }
 
-    Snapshot today() {
+    Snapshot today(Set<String> monitored) {
         Instant now = clock.instant();
         LocalDate day = now.atZone(clock.getZone()).toLocalDate();
+        List<App> available = launchableApps();
+        if (monitored.isEmpty()) return new Snapshot(day, available, new ArrayList<>());
         long start = day.atStartOfDay(clock.getZone()).toInstant().toEpochMilli();
         long lookback = day.minusDays(1).atStartOfDay(clock.getZone()).toInstant().toEpochMilli();
         long end = now.toEpochMilli();
@@ -47,7 +50,7 @@ final class UsageReader {
         UsageEvents events = context.getSystemService(UsageStatsManager.class).queryEvents(lookback, end);
         if (events == null) throw new IllegalStateException("Usage events unavailable");
 
-        UsageTimeline timeline = new UsageTimeline(start, end);
+        UsageTimeline timeline = new UsageTimeline(start, end, monitored::contains);
         UsageEvents.Event event = new UsageEvents.Event();
         while (events.getNextEvent(event)) {
             UsageTimeline.Event type = type(event.getEventType());
@@ -55,12 +58,14 @@ final class UsageReader {
         }
         Map<String, Long> totals = timeline.totals();
         List<Entry> entries = new ArrayList<>();
-        for (App app : launchableApps()) {
-            entries.add(new Entry(app, totals.getOrDefault(app.packageName(), 0L)));
+        for (App app : available) {
+            if (monitored.contains(app.packageName())) {
+                entries.add(new Entry(app, totals.getOrDefault(app.packageName(), 0L)));
+            }
         }
         entries.sort(Comparator.comparingLong(Entry::milliseconds).reversed()
                 .thenComparing(entry -> entry.app().label(), String.CASE_INSENSITIVE_ORDER));
-        return new Snapshot(day, entries);
+        return new Snapshot(day, available, entries);
     }
 
     private List<App> launchableApps() {
@@ -69,9 +74,13 @@ final class UsageReader {
         Map<String, App> apps = new LinkedHashMap<>();
         for (ResolveInfo app : manager.queryIntentActivities(launcher, 0)) {
             String pkg = app.activityInfo.packageName;
-            apps.putIfAbsent(pkg, new App(pkg, app.activityInfo.applicationInfo.loadLabel(manager).toString()));
+            if (pkg.equals(context.getPackageName()) || apps.containsKey(pkg)) continue;
+            apps.put(pkg, new App(pkg, app.activityInfo.applicationInfo.loadLabel(manager).toString()));
         }
-        return new ArrayList<>(apps.values());
+        List<App> sorted = new ArrayList<>(apps.values());
+        sorted.sort(Comparator.comparing(App::label, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(App::packageName));
+        return sorted;
     }
 
     private static UsageTimeline.Event type(int event) {

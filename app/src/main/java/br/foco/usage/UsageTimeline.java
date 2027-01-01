@@ -3,6 +3,7 @@ package br.foco.usage;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Predicate;
 
 final class UsageTimeline {
     enum Event { RESUME, LEAVE, SCREEN_ON, SCREEN_OFF, LOCK, UNLOCK, DEVICE_RESET }
@@ -10,13 +11,15 @@ final class UsageTimeline {
     private final Map<String, Long> totals = new HashMap<>();
     private final long start;
     private final long end;
+    private final Predicate<String> monitored;
     private long cursor;
     private String packageName;
     private String activity;
     private boolean interactive = true;
     private boolean unlocked = true;
 
-    UsageTimeline(long start, long end) {
+    UsageTimeline(long start, long end, Predicate<String> monitored) {
+        this.monitored = monitored;
         this.start = start;
         this.end = end;
         cursor = start;
@@ -54,7 +57,7 @@ final class UsageTimeline {
     }
 
     private void accrue(long boundary) {
-        if (packageName != null && interactive && unlocked && boundary > cursor) {
+        if (packageName != null && interactive && unlocked && boundary > cursor && monitored.test(packageName)) {
             totals.merge(packageName, boundary - cursor, Long::sum);
         }
         cursor = boundary;

@@ -3,11 +3,29 @@ package br.foco.usage;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.util.HashSet;
+import java.util.Set;
+
 final class LimitStore {
     private final SharedPreferences preferences;
 
     LimitStore(Context context) {
         preferences = context.getSharedPreferences("daily_limits", Context.MODE_PRIVATE);
+    }
+
+    Set<String> monitoredApps() {
+        Set<String> saved = preferences.getStringSet("monitored_apps", null);
+        if (saved != null) return new HashSet<>(saved);
+        Set<String> previousLimits = new HashSet<>();
+        for (String key : preferences.getAll().keySet()) {
+            if (key.endsWith(".weekday")) previousLimits.add(key.substring(0, key.length() - ".weekday".length()));
+        }
+        setMonitoredApps(previousLimits);
+        return previousLimits;
+    }
+
+    void setMonitoredApps(Set<String> apps) {
+        preferences.edit().putStringSet("monitored_apps", new HashSet<>(apps)).apply();
     }
 
     DailyLimit get(String pkg) {

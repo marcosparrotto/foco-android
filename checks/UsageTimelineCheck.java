@@ -14,24 +14,25 @@ public final class UsageTimelineCheck {
         ignoresScreenOffAndLock();
         ignoresLateStopFromAnotherActivity();
         excludesShutdownGap();
+        ignoresUnmonitoredApps();
         selectsAllowanceByDay();
         clampsRemainingAtZero();
         rejectsInvalidLimits();
-        System.out.println("Seven usage and daily limit checks passed.");
+        System.out.println("Eight usage and daily limit checks passed.");
     }
 
     private static void crossesLocalMidnight() {
         Clock clock = Clock.fixed(Instant.parse("2026-07-01T03:05:00Z"), ZoneId.of("America/Sao_Paulo"));
         long midnight = clock.instant().atZone(clock.getZone()).toLocalDate()
                 .atStartOfDay(clock.getZone()).toInstant().toEpochMilli();
-        UsageTimeline usage = new UsageTimeline(midnight, clock.millis());
+        UsageTimeline usage = new UsageTimeline(midnight, clock.millis(), pkg -> true);
         usage.accept(RESUME, midnight - 60_000, "example.video", "Player");
         usage.accept(LEAVE, midnight + 120_000, "example.video", "Player");
         expect(Map.of("example.video", 120_000L), usage);
     }
 
     private static void ignoresScreenOffAndLock() {
-        UsageTimeline usage = new UsageTimeline(0, 100);
+        UsageTimeline usage = new UsageTimeline(0, 100, pkg -> true);
         usage.accept(RESUME, 0, "example.video", "Player");
         usage.accept(SCREEN_OFF, 20, null, null);
         usage.accept(LOCK, 22, null, null);
@@ -41,7 +42,7 @@ public final class UsageTimelineCheck {
     }
 
     private static void ignoresLateStopFromAnotherActivity() {
-        UsageTimeline usage = new UsageTimeline(0, 100);
+        UsageTimeline usage = new UsageTimeline(0, 100, pkg -> true);
         usage.accept(RESUME, 10, "example.video", "Player");
         usage.accept(RESUME, 30, "example.video", "Settings");
         usage.accept(LEAVE, 35, "example.video", "Player");
@@ -50,13 +51,21 @@ public final class UsageTimelineCheck {
     }
 
     private static void excludesShutdownGap() {
-        UsageTimeline usage = new UsageTimeline(0, 100);
+        UsageTimeline usage = new UsageTimeline(0, 100, pkg -> true);
         usage.accept(RESUME, 0, "example.notes", "Editor");
         usage.accept(DEVICE_RESET, 10, null, null);
         usage.accept(SCREEN_ON, 80, null, null);
         usage.accept(UNLOCK, 85, null, null);
         usage.accept(RESUME, 90, "example.video", "Player");
         expect(Map.of("example.notes", 10L, "example.video", 10L), usage);
+    }
+
+    private static void ignoresUnmonitoredApps() {
+        UsageTimeline usage = new UsageTimeline(0, 100, "example.video"::equals);
+        usage.accept(RESUME, 10, "example.video", "Player");
+        usage.accept(RESUME, 40, "example.notes", "Editor");
+        usage.accept(RESUME, 80, "example.video", "Player");
+        expect(Map.of("example.video", 50L), usage);
     }
 
     private static void selectsAllowanceByDay() {

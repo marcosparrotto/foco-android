@@ -4,27 +4,34 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -131,9 +138,10 @@ public final class UsageActivity extends Activity {
         status.setVisibility(View.VISIBLE);
         settings.setVisibility(View.GONE);
         refresh.setVisibility(View.GONE);
+        Set<String> monitored = limits.monitoredApps();
         worker.execute(() -> {
             try {
-                UsageReader.Snapshot snapshot = reader.today();
+                UsageReader.Snapshot snapshot = reader.today(monitored);
                 runOnUiThread(() -> {
                     if (id != requestId) return;
                     if (reader.hasAccess()) display(snapshot);
@@ -171,25 +179,28 @@ public final class UsageActivity extends Activity {
         hero.addView(text(34, duration(total), LIME, true));
         hero.addView(text(14, getString(R.string.screen_time), WHITE, false));
         addSpaced(dashboard, hero, 16);
+        addSpaced(dashboard, button(R.string.select_apps, true,
+                () -> chooseMonitoredApps(snapshot.available())), 12);
+        if (entries.isEmpty()) {
+            addSpaced(dashboard, text(15, getString(R.string.selection_empty), MUTED, false), 8);
+            return;
+        }
+
         addSection(R.string.limits_title);
         dashboard.addView(text(15, getString(R.string.limits_preview), MUTED, false));
-        addSpaced(dashboard, button(R.string.choose_limit, true, () -> chooseApp(entries)), 10);
+        addSpaced(dashboard, button(R.string.choose_limit, false, () -> chooseLimitApp(entries)), 10);
 
         for (UsageReader.Entry entry : entries) {
             DailyLimit limit = limits.get(entry.app().packageName());
             if (limit != null) addLimitCard(entry, limit, snapshot.day());
         }
         addSection(R.string.used_apps);
-        boolean hasUsage = false;
         for (UsageReader.Entry entry : entries) {
-            if (entry.milliseconds() <= 0) continue;
-            hasUsage = true;
             LinearLayout row = card(WHITE, 14);
-            row.addView(text(17, entry.app().label(), TEXT, true));
+            row.addView(appLabel(entry.app(), 17));
             row.addView(text(15, duration(entry.milliseconds()), MUTED, false));
             addSpaced(dashboard, row, 6);
         }
-        if (!hasUsage) dashboard.addView(text(15, getString(R.string.empty), MUTED, false));
     }
 
     private void addLimitCard(UsageReader.Entry entry, DailyLimit limit, LocalDate day) {
@@ -197,7 +208,7 @@ public final class UsageActivity extends Activity {
         long allowance = limit.allowance(day);
         long remaining = limit.remaining(day, used);
         LinearLayout card = card(WHITE, 16);
-        card.addView(text(18, entry.app().label(), TEXT, true));
+        card.addView(appLabel(entry.app(), 18));
         card.addView(text(15, getString(R.string.budget_status, duration(used), duration(allowance)), MUTED, false));
         ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
@@ -208,20 +219,78 @@ public final class UsageActivity extends Activity {
         String state = remaining == 0 ? getString(R.string.budget_reached)
                 : getString(R.string.budget_remaining, duration(remaining));
         card.addView(text(15, state, remaining == 0 ? 0xff8a3a21 : DARK, true));
-        Button edit = button(getString(R.string.edit_limit, entry.app().label()), false, () -> editLimit(entry.app()));
+        Button edit = button(R.string.edit_limit, false, () -> editLimit(entry.app()));
         addSpaced(card, edit, 6);
         addSpaced(dashboard, card, 8);
     }
 
-    private void chooseApp(List<UsageReader.Entry> entries) {
-        List<UsageReader.App> apps = entries.stream().map(UsageReader.Entry::app)
-                .filter(app -> !app.packageName().equals(getPackageName()))
-                .sorted(Comparator.comparing(UsageReader.App::label, String.CASE_INSENSITIVE_ORDER))
-                .collect(java.util.stream.Collectors.toList());
-        String[] labels = apps.stream().map(UsageReader.App::label).toArray(String[]::new);
-        new AlertDialog.Builder(this).setTitle(R.string.choose_limit)
-                .setItems(labels, (dialog, index) -> editLimit(apps.get(index)))
-                .setNegativeButton(android.R.string.cancel, null).show();
+    private void chooseMonitoredApps(List<UsageReader.App> apps) {
+        Set<String> selected = limits.monitoredApps();
+        ListView list = new ListView(this);
+        list.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+        list.setAdapter(appAdapter(apps, android.R.layout.simple_list_item_multiple_choice));
+        for (int i = 0; i < apps.size(); i++) {
+            list.setItemChecked(i, selected.contains(apps.get(i).packageName()));
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.select_apps)
+                .setView(list)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.save_selection, (dialog, which) -> {
+                    for (int i = 0; i < apps.size(); i++) {
+                        String pkg = apps.get(i).packageName();
+                        if (list.isItemChecked(i)) selected.add(pkg);
+                        else selected.remove(pkg);
+                    }
+                    limits.setMonitoredApps(selected);
+                    load();
+                })
+                .show();
+    }
+
+    private void chooseLimitApp(List<UsageReader.Entry> entries) {
+        List<UsageReader.App> apps = new ArrayList<>();
+        for (UsageReader.Entry entry : entries) apps.add(entry.app());
+        apps.sort(Comparator.comparing(UsageReader.App::label, String.CASE_INSENSITIVE_ORDER));
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.choose_limit)
+                .setAdapter(appAdapter(apps, android.R.layout.simple_list_item_1),
+                        (dialog, index) -> editLimit(apps.get(index)))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private ArrayAdapter<UsageReader.App> appAdapter(List<UsageReader.App> apps, int layout) {
+        return new ArrayAdapter<>(this, layout, apps) {
+            @Override
+            public View getView(int position, View recycled, ViewGroup parent) {
+                TextView row = (TextView) super.getView(position, recycled, parent);
+                UsageReader.App app = getItem(position);
+                row.setText(app.label());
+                setAppIcon(row, app);
+                return row;
+            }
+        };
+    }
+
+    private TextView appLabel(UsageReader.App app, int size) {
+        TextView label = text(size, app.label(), TEXT, true);
+        setAppIcon(label, app);
+        return label;
+    }
+
+    private void setAppIcon(TextView label, UsageReader.App app) {
+        PackageManager manager = getPackageManager();
+        Drawable icon;
+        try {
+            icon = manager.getApplicationIcon(app.packageName());
+        } catch (PackageManager.NameNotFoundException missing) {
+            icon = manager.getDefaultActivityIcon();
+        }
+        int size = dp(32);
+        icon.setBounds(0, 0, size, size);
+        label.setCompoundDrawablePadding(dp(12));
+        label.setCompoundDrawablesRelative(icon, null, null, null);
     }
 
     private void editLimit(UsageReader.App app) {
@@ -230,8 +299,10 @@ public final class UsageActivity extends Activity {
         form.setPadding(dp(24), dp(12), dp(24), dp(12));
         EditText weekdays = minuteField(form, R.string.weekdays, previous == null ? 20 : previous.weekdayMinutes());
         EditText weekends = minuteField(form, R.string.weekends, previous == null ? 45 : previous.weekendMinutes());
+        TextView title = appLabel(app, 20);
+        title.setPadding(dp(24), dp(20), dp(24), dp(8));
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.edit_limit, app.label()))
+                .setCustomTitle(title)
                 .setView(form)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.save, null);
