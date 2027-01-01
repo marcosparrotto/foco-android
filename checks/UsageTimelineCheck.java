@@ -19,7 +19,8 @@ public final class UsageTimelineCheck {
         clampsRemainingAtZero();
         rejectsInvalidLimits();
         releaseConfirmationBoundaries();
-        System.out.println("Nine usage, daily limit, and release checks passed.");
+        foregroundTransitions();
+        System.out.println("Ten usage, daily limit, and release checks passed.");
     }
 
     private static void crossesLocalMidnight() {
@@ -115,6 +116,20 @@ public final class UsageTimelineCheck {
                 || ReleaseWindow.state(expires - 1, ready) != ReleaseWindow.State.READY
                 || ReleaseWindow.state(expires, ready) != ReleaseWindow.State.EXPIRED) {
             throw new AssertionError("Incorrect release timing boundaries");
+        }
+    }
+
+    private static void foregroundTransitions() {
+        ForegroundApp foreground = new ForegroundApp();
+        foreground.resume("example.video", "Player", 10);
+        foreground.resume("example.notes", "Editor", 20);
+        foreground.leave("example.video", "Player", 30);
+        if (!"example.notes".equals(foreground.packageName()) || foreground.changedAt() != 20) {
+            throw new AssertionError("A late stop cleared the wrong app");
+        }
+        foreground.leave("example.notes", "Editor", 40);
+        if (foreground.packageName() != null || foreground.changedAt() != 40) {
+            throw new AssertionError("Leaving the current app should clear it");
         }
     }
 

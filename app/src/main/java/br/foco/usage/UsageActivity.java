@@ -9,6 +9,9 @@ import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.Manifest;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -189,12 +192,7 @@ public final class UsageActivity extends Activity {
         hero.addView(text(34, duration(total), LIME, true));
         hero.addView(text(14, getString(R.string.screen_time), WHITE, false));
         addSpaced(dashboard, hero, 16);
-        addSpaced(dashboard, text(15, getString(LimitService.connected
-                ? R.string.blocking_active : R.string.blocking_inactive), MUTED, false), 12);
-        if (!LimitService.connected) {
-            addSpaced(dashboard, button(R.string.open_blocking_settings, false,
-                    () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))), 6);
-        }
+        showBlockingControls();
         addSpaced(dashboard, button(R.string.select_apps, true,
                 () -> chooseMonitoredApps(snapshot.available())), 12);
         if (entries.isEmpty()) {
@@ -217,6 +215,62 @@ public final class UsageActivity extends Activity {
             row.addView(text(15, duration(entry.milliseconds()), MUTED, false));
             addSpaced(dashboard, row, 6);
         }
+    }
+
+    private void showBlockingControls() {
+        boolean overlayAllowed = Settings.canDrawOverlays(this);
+        int statusText = !overlayAllowed ? R.string.blocking_needs_overlay
+                : LimitService.running ? R.string.blocking_active : R.string.blocking_inactive;
+        addSpaced(dashboard, text(15, getString(statusText), MUTED, false), 12);
+        if (!overlayAllowed) {
+            addSpaced(dashboard, button(R.string.open_overlay_settings, false, this::openOverlaySettings), 6);
+        } else if (LimitService.running) {
+            addSpaced(dashboard, button(R.string.stop_blocking, false, () -> {
+                stopService(new Intent(this, LimitService.class));
+                refreshBlockingControls();
+            }), 6);
+        } else {
+            addSpaced(dashboard, button(R.string.start_blocking, false, this::requestBlocking), 6);
+        }
+    }
+
+    private void openOverlaySettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (ActivityNotFoundException unavailable) {
+            new AlertDialog.Builder(this).setMessage(R.string.overlay_unavailable)
+                    .setPositiveButton(android.R.string.ok, null).show();
+        }
+    }
+
+    private void requestBlocking() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED && !getPreferences(MODE_PRIVATE).getBoolean("asked_notifications", false)) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("asked_notifications", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 41);
+            return;
+        }
+        startBlocking();
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == 41) startBlocking();
+    }
+
+    private void startBlocking() {
+        if (Settings.canDrawOverlays(this)) {
+            startForegroundService(new Intent(this, LimitService.class));
+        }
+        refreshBlockingControls();
+    }
+
+    private void refreshBlockingControls() {
+        int id = requestId;
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (!isFinishing() && requestId == id) load();
+        }, 350);
     }
 
     private void addLimitCard(UsageReader.Entry entry, DailyLimit limit, LocalDate day) {
@@ -355,7 +409,7 @@ public final class UsageActivity extends Activity {
     private boolean isBlocking(String pkg) {
         DailyLimit limit = limits.get(pkg);
         LocalDate today = LocalDate.now();
-        if (!LimitService.connected || current == null || !current.day().equals(today)
+        if (!LimitService.running || current == null || !current.day().equals(today)
                 || limit == null || !limits.isMonitored(pkg)) return false;
         for (UsageReader.Entry entry : current.entries()) {
             if (entry.app().packageName().equals(pkg)) return entry.milliseconds() >= limit.allowance(today);

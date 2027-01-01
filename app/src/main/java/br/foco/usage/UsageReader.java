@@ -72,7 +72,10 @@ final class UsageReader {
             UsageTimeline.Event type = type(event.getEventType());
             if (type != null) timeline.accept(type, event.getTimeStamp(), event.getPackageName(), event.getClassName());
         }
-        return timeline.totals();
+        Map<String, Long> measured = timeline.totals();
+        OverlayTime covered = new OverlayTime(context);
+        measured.replaceAll((pkg, duration) -> Math.max(0, duration - covered.get(day, pkg)));
+        return measured;
     }
 
     private List<App> launchableApps() {
