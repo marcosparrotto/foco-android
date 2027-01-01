@@ -43,9 +43,25 @@ final class UsageReader {
         LocalDate day = now.atZone(clock.getZone()).toLocalDate();
         List<App> available = launchableApps();
         if (monitored.isEmpty()) return new Snapshot(day, available, new ArrayList<>());
+        Map<String, Long> totals = totals(day, now.toEpochMilli(), monitored);
+        List<Entry> entries = new ArrayList<>();
+        for (App app : available) {
+            if (monitored.contains(app.packageName())) {
+                entries.add(new Entry(app, totals.getOrDefault(app.packageName(), 0L)));
+            }
+        }
+        entries.sort(Comparator.comparingLong(Entry::milliseconds).reversed()
+                .thenComparing(entry -> entry.app().label(), String.CASE_INSENSITIVE_ORDER));
+        return new Snapshot(day, available, entries);
+    }
+
+    long usedOn(LocalDate day, String pkg) {
+        return totals(day, clock.millis(), java.util.Collections.singleton(pkg)).getOrDefault(pkg, 0L);
+    }
+
+    private Map<String, Long> totals(LocalDate day, long end, Set<String> monitored) {
         long start = day.atStartOfDay(clock.getZone()).toInstant().toEpochMilli();
         long lookback = day.minusDays(1).atStartOfDay(clock.getZone()).toInstant().toEpochMilli();
-        long end = now.toEpochMilli();
 
         UsageEvents events = context.getSystemService(UsageStatsManager.class).queryEvents(lookback, end);
         if (events == null) throw new IllegalStateException("Usage events unavailable");
@@ -56,16 +72,7 @@ final class UsageReader {
             UsageTimeline.Event type = type(event.getEventType());
             if (type != null) timeline.accept(type, event.getTimeStamp(), event.getPackageName(), event.getClassName());
         }
-        Map<String, Long> totals = timeline.totals();
-        List<Entry> entries = new ArrayList<>();
-        for (App app : available) {
-            if (monitored.contains(app.packageName())) {
-                entries.add(new Entry(app, totals.getOrDefault(app.packageName(), 0L)));
-            }
-        }
-        entries.sort(Comparator.comparingLong(Entry::milliseconds).reversed()
-                .thenComparing(entry -> entry.app().label(), String.CASE_INSENSITIVE_ORDER));
-        return new Snapshot(day, available, entries);
+        return timeline.totals();
     }
 
     private List<App> launchableApps() {

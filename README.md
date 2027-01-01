@@ -1,6 +1,6 @@
 # Foco for Android
 
-Foco helps people interrupt impulsive app use. **Foco Usage** measures today's foreground time for the launchable apps you choose and shows progress against a per-app limit. Set separate allowances for weekdays and weekends. Usage calculations run on demand from Android usage events and stay in memory. Monitored app selections and limits are stored on the device. This build displays limits for testing before enforcement is added. The app requests Usage Access and uses no accessibility service, background monitor, or network permission.
+Foco helps people interrupt impulsive app use. **Foco Usage** measures today's foreground time for the launchable apps you choose and shows progress against a per-app limit. Set separate allowances for weekdays and weekends. Usage calculations run on demand from Android usage events and stay in memory. Monitored app selections and limits are stored on the device. Daily limits can be enforced with the optional Foco accessibility service. It receives app window-change events and requests no screen content. The app requests Usage Access and uses no network permission.
 
 - [Product specification](docs/product-spec.md)
 - [Security and privacy](docs/security.md)
@@ -37,3 +37,11 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. It supp
 1. In **Choose monitored apps**, select two apps. Confirm their icons appear next to their names and that only the selected apps contribute to the screen-time total.
 2. Deselect one app and save. Its usage and limit should disappear from the dashboard. Select it again to restore its saved limit and show Android's usage for today.
 3. When upgrading from 1.1.0, check that apps with existing limits start selected. An explicit empty selection stays empty after closing and reopening Foco.
+
+## Check blocking on a phone
+
+1. Give Foco Usage Access and enable **Foco daily limit blocking** from the in-app Accessibility shortcut.
+2. Monitor an app and give it a short limit for today. Open it and stay in it until the block screen appears. Return Home and try opening the app again. An unmonitored app should open normally.
+3. Start the five-minute wait, return Home, and reopen the blocked app. Before five minutes, confirmation should be unavailable. After five minutes, confirm and check that only that app is released. Keep it open past ten minutes to check that blocking resumes.
+4. Let a request go unconfirmed for more than ten minutes from the start. Reopen the app and check that it requires a new wait. Try another blocked app and check that a replacement starts a fresh wait.
+5. Try raising or deleting a limit already reached, or deselecting its app. Check that the change requires a wait and confirmation. Disable the accessibility service and check the blocking status on the dashboard.

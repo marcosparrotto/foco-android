@@ -24,6 +24,11 @@ final class LimitStore {
         return previousLimits;
     }
 
+    boolean isMonitored(String pkg) {
+        Set<String> saved = preferences.getStringSet("monitored_apps", null);
+        return saved == null ? get(pkg) != null : saved.contains(pkg);
+    }
+
     void setMonitoredApps(Set<String> apps) {
         preferences.edit().putStringSet("monitored_apps", new HashSet<>(apps)).apply();
     }

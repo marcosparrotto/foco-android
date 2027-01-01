@@ -10,7 +10,7 @@ Each selected app can have a daily allowance for Monday through Friday and a sep
 
 ## Focus schedules
 
-Each schedule defines its start days, start time, end time, and blocked apps. A schedule that crosses midnight belongs to its start day. Enforce every active rule when a selected app opens and when a rule starts applying while it is already open. Show both reasons if a focus schedule and an exhausted budget apply.
+Each schedule defines its start days, one or more daily intervals, and blocked apps. For example, a work schedule can run 09:30–12:00 and 14:00–17:30. A separate Pomodoro action starts a 25-minute focus session immediately and blocks the apps selected for that session. A schedule that crosses midnight belongs to its start day. Enforce every active rule when a selected app opens and when a rule starts applying while it is already open. Show both reasons if a focus schedule and an exhausted budget apply.
 
 ## Deliberate release
 

@@ -10,6 +10,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
@@ -31,6 +34,8 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.TreeSet;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -45,6 +50,8 @@ public final class UsageActivity extends Activity {
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private LimitStore limits;
+    private ReleaseStore releases;
+    private UsageReader.Snapshot current;
     private TextView status;
     private Button settings;
     private Button refresh;
@@ -55,6 +62,7 @@ public final class UsageActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         limits = new LimitStore(this);
+        releases = new ReleaseStore(this);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BACKGROUND);
         scroll.setFillViewport(true);
@@ -129,6 +137,7 @@ public final class UsageActivity extends Activity {
         int id = ++requestId;
         UsageReader reader = new UsageReader(getApplicationContext(), Clock.systemDefaultZone());
         dashboard.removeAllViews();
+        current = null;
         if (!reader.hasAccess()) {
             showPermission();
             return;
@@ -171,6 +180,7 @@ public final class UsageActivity extends Activity {
     private void display(UsageReader.Snapshot snapshot) {
         status.setVisibility(View.GONE);
         refresh.setVisibility(View.VISIBLE);
+        current = snapshot;
         List<UsageReader.Entry> entries = snapshot.entries();
         long total = entries.stream().mapToLong(UsageReader.Entry::milliseconds).sum();
 
@@ -179,6 +189,12 @@ public final class UsageActivity extends Activity {
         hero.addView(text(34, duration(total), LIME, true));
         hero.addView(text(14, getString(R.string.screen_time), WHITE, false));
         addSpaced(dashboard, hero, 16);
+        addSpaced(dashboard, text(15, getString(LimitService.connected
+                ? R.string.blocking_active : R.string.blocking_inactive), MUTED, false), 12);
+        if (!LimitService.connected) {
+            addSpaced(dashboard, button(R.string.open_blocking_settings, false,
+                    () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))), 6);
+        }
         addSpaced(dashboard, button(R.string.select_apps, true,
                 () -> chooseMonitoredApps(snapshot.available())), 12);
         if (entries.isEmpty()) {
@@ -237,13 +253,17 @@ public final class UsageActivity extends Activity {
                 .setView(list)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.save_selection, (dialog, which) -> {
+                    Set<String> updated = new TreeSet<>(selected);
                     for (int i = 0; i < apps.size(); i++) {
                         String pkg = apps.get(i).packageName();
-                        if (list.isItemChecked(i)) selected.add(pkg);
-                        else selected.remove(pkg);
+                        if (list.isItemChecked(i)) updated.add(pkg);
+                        else updated.remove(pkg);
                     }
-                    limits.setMonitoredApps(selected);
-                    load();
+                    boolean relaxes = selected.stream().anyMatch(pkg -> !updated.contains(pkg) && isBlocking(pkg));
+                    applyOrWait(relaxes, "rule:selection:" + String.join(",", updated), () -> {
+                        limits.setMonitoredApps(updated);
+                        load();
+                    });
                 })
                 .show();
     }
@@ -307,18 +327,84 @@ public final class UsageActivity extends Activity {
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.save, null);
         if (previous != null) builder.setNeutralButton(R.string.remove, (dialog, which) -> {
-            limits.remove(app.packageName());
-            load();
+            String pkg = app.packageName();
+            applyOrWait(isBlocking(pkg), "rule:remove:" + pkg, () -> {
+                limits.remove(pkg);
+                load();
+            });
         });
         AlertDialog dialog = builder.create();
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             Integer weekdayMinutes = readMinutes(weekdays);
             Integer weekendMinutes = readMinutes(weekends);
             if (weekdayMinutes == null || weekendMinutes == null) return;
-            limits.save(app.packageName(), new DailyLimit(weekdayMinutes, weekendMinutes));
+            String pkg = app.packageName();
+            DailyLimit updated = new DailyLimit(weekdayMinutes, weekendMinutes);
+            LocalDate today = LocalDate.now();
+            boolean relaxes = previous != null && updated.allowance(today) > previous.allowance(today)
+                    && isBlocking(pkg);
             dialog.dismiss();
-            load();
+            applyOrWait(relaxes, "rule:edit:" + pkg + ":" + weekdayMinutes + ":" + weekendMinutes, () -> {
+                limits.save(pkg, updated);
+                load();
+            });
         }));
+        dialog.show();
+    }
+
+    private boolean isBlocking(String pkg) {
+        DailyLimit limit = limits.get(pkg);
+        LocalDate today = LocalDate.now();
+        if (!LimitService.connected || current == null || !current.day().equals(today)
+                || limit == null || !limits.isMonitored(pkg)) return false;
+        for (UsageReader.Entry entry : current.entries()) {
+            if (entry.app().packageName().equals(pkg)) return entry.milliseconds() >= limit.allowance(today);
+        }
+        return false;
+    }
+
+    private void applyOrWait(boolean relaxes, String key, Runnable change) {
+        if (!relaxes) {
+            releases.cancel(key);
+            change.run();
+            return;
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.rule_wait_title)
+                .setMessage(R.string.rule_wait_description)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setNeutralButton(R.string.cancel_request, (ignored, which) -> releases.cancel(key))
+                .setPositiveButton(R.string.request_release, null).create();
+        Handler handler = new Handler(Looper.getMainLooper());
+        Runnable update = new Runnable() {
+            @Override public void run() {
+                ReleaseStore.Request request = releases.pending();
+                boolean matching = request != null && key.equals(request.key());
+                long now = SystemClock.elapsedRealtime();
+                boolean ready = matching && ReleaseWindow.state(now, request.readyAt()) == ReleaseWindow.State.READY;
+                long seconds = matching ? (Math.max(0, request.readyAt() - now) + 999) / 1000 : 0;
+                dialog.setMessage(!matching ? getString(R.string.rule_wait_description)
+                        : ready ? getString(R.string.release_ready)
+                        : getString(R.string.release_wait, String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)));
+                Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+                positive.setText(matching ? R.string.confirm_rule
+                        : request == null ? R.string.request_release : R.string.replace_request);
+                positive.setEnabled(!matching || ready);
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(matching ? View.VISIBLE : View.GONE);
+                handler.postDelayed(this, 250);
+            }
+        };
+        dialog.setOnShowListener(ignored -> {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+                ReleaseStore.Request request = releases.pending();
+                if (request == null || !key.equals(request.key())) releases.start(key);
+                else if (releases.confirm(key)) {
+                    dialog.dismiss();
+                    change.run();
+                }
+            });
+            handler.post(update);
+        });
+        dialog.setOnDismissListener(ignored -> handler.removeCallbacks(update));
         dialog.show();
     }
 

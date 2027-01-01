@@ -18,7 +18,8 @@ public final class UsageTimelineCheck {
         selectsAllowanceByDay();
         clampsRemainingAtZero();
         rejectsInvalidLimits();
-        System.out.println("Eight usage and daily limit checks passed.");
+        releaseConfirmationBoundaries();
+        System.out.println("Nine usage, daily limit, and release checks passed.");
     }
 
     private static void crossesLocalMidnight() {
@@ -100,6 +101,20 @@ public final class UsageTimelineCheck {
             throw new AssertionError("Weekend limit above 24 hours was accepted");
         } catch (IllegalArgumentException expected) {
             // The invalid value must be rejected.
+        }
+    }
+
+    private static void releaseConfirmationBoundaries() {
+        long start = 1_000;
+        long ready = start + ReleaseWindow.WAIT;
+        long expires = ready + ReleaseWindow.CONFIRM;
+        if (ReleaseWindow.WAIT != 300_000L || ReleaseWindow.CONFIRM != 300_000L
+                || ReleaseWindow.RELEASE != 600_000L
+                || ReleaseWindow.state(ready - 1, ready) != ReleaseWindow.State.WAITING
+                || ReleaseWindow.state(ready, ready) != ReleaseWindow.State.READY
+                || ReleaseWindow.state(expires - 1, ready) != ReleaseWindow.State.READY
+                || ReleaseWindow.state(expires, ready) != ReleaseWindow.State.EXPIRED) {
+            throw new AssertionError("Incorrect release timing boundaries");
         }
     }
 
